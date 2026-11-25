@@ -3,23 +3,24 @@
 An interactive 3D globe for exploring how Earth's air temperature has changed
 year by year, built for the **NASA Space Apps Challenge 2026**.
 
-Pick any country on the globe (or search for it), watch an animated anomaly
-heatmap play through 2001–2025, and read a synchronised graph and statistics for
-the selected region.
+Pick a country on the globe (or search for it), watch an animated anomaly
+heatmap play through 2001–2025, read a synchronised graph and statistics, and
+ask an **AI Copilot** questions about exactly the data you are looking at.
 
 > **Project status**
 >
 > | Area | State |
 > |---|---|
-> | Global country boundaries, search, click-to-select, camera zoom | Implemented |
-> | NASA POWER temperature pipeline, anomaly heatmap, timeline animation | Implemented — **needs a one-off data build** (see [Build the temperature data](#4-build-the-temperature-data)) |
-> | Recharts graph, regional statistics, region/parent/global comparison | Implemented |
-> | State / province selection (first-level divisions) in the UI | **Not built yet** (the server API for it already exists) |
-> | Performance tuning pass, tablet layout polish | Not done |
+> | Country boundaries, search, click-to-select, camera zoom | Implemented |
+> | NASA POWER temperature pipeline, anomaly heatmap, timeline animation | Implemented (build verified on a full-globe dataset) |
+> | Recharts graph, regional statistics, region / parent / global comparison | Implemented |
+> | Responsive layout: phone, iPad, laptop, desktop | Implemented — checked with automated render tests, **not yet tried on real devices** |
+> | AI Copilot reading the data currently in view | Implemented (needs a Gemini API key) |
+> | State / province selection in the UI | **Not built yet** (the server API for it exists) |
 >
-> The server logic has automated tests (synthetic data only). The browser UI has
-> been syntax- and import-checked but has not been verified end to end — please
-> report anything that misbehaves.
+> Server logic has automated tests (32, synthetic data only). Browser behaviour
+> (Cesium rendering, touch, the live Gemini call) is not covered by automated
+> tests — please report anything that misbehaves.
 
 ---
 
@@ -29,15 +30,17 @@ the selected region.
 2. [Tech stack](#tech-stack)
 3. [Quick start](#quick-start)
 4. [Build the temperature data](#4-build-the-temperature-data)
-5. [Project structure](#project-structure)
-6. [Configuration](#configuration)
-7. [API reference](#api-reference)
-8. [Scientific method](#scientific-method)
-9. [Limitations](#limitations)
-10. [Testing](#testing)
-11. [Troubleshooting](#troubleshooting)
-12. [Roadmap](#roadmap)
-13. [Data sources and attribution](#data-sources-and-attribution)
+5. [Screen layout and responsive design](#screen-layout-and-responsive-design)
+6. [AI Copilot](#ai-copilot)
+7. [Project structure](#project-structure)
+8. [Configuration](#configuration)
+9. [API reference](#api-reference)
+10. [Scientific method](#scientific-method)
+11. [Limitations](#limitations)
+12. [Testing](#testing)
+13. [Troubleshooting](#troubleshooting)
+14. [Roadmap](#roadmap)
+15. [Data sources and attribution](#data-sources-and-attribution)
 
 ---
 
@@ -46,11 +49,10 @@ the selected region.
 - **3D Earth** (CesiumJS): rotate, zoom, pan; click anywhere to select the
   country under the cursor.
 - **Geography**: Continent → Country selectors and a debounced, keyboard-friendly
-  search. Selecting a country highlights its boundary and flies the camera to it.
-  The camera frames the *main landmass* (France frames Europe, not French
-  Guiana). "Back to global view" resets everything.
-- **Temperature heatmap**: annual air-temperature **anomaly** on a 1° grid,
-  drawn as one image layer per year (not thousands of Cesium entities).
+  search. Selecting a country highlights its boundary and flies the camera to its
+  main landmass (France frames Europe, not French Guiana).
+- **Temperature heatmap**: annual air-temperature **anomaly** on a 1° grid, drawn
+  as one image layer per year (not thousands of Cesium entities).
 - **Timeline animation**: year slider, Play / Pause / Reset, speed control
   (0.5×–4×), large selected-year display, smooth cross-fade between years.
 - **Historical graph** (Recharts): annual anomaly or annual mean temperature, a
@@ -58,16 +60,20 @@ the selected region.
   comparison with the parent region and the global mean. Gaps show where data is
   insufficient — nothing is estimated.
 - **Regional statistics**: anomaly for the selected year, annual mean, baseline
-  mean, historical and recent averages, and trend per decade (± standard error).
+  mean, historical and recent averages, trend per decade (± standard error).
+- **AI Copilot**: a chat panel that explains the region and year you are
+  studying, using server-computed evidence (see [AI Copilot](#ai-copilot)).
 
-The globe, graph and statistics always read the same dataset, region and year.
+The globe, graph, statistics and Copilot always read the same dataset, region and
+year.
 
 ## Tech stack
 
 | Layer | Technology |
 |---|---|
-| Client | React 19, Vite, Tailwind CSS 4, CesiumJS, Recharts, lucide-react |
+| Client | React 19, Vite, Tailwind CSS 4, CesiumJS, Recharts, React Markdown, lucide-react |
 | Server | Node.js ≥ 20.12, Express 5 (ES modules) |
+| AI | Google Gemini via `@google/genai` (server-side only) |
 | Boundaries | Natural Earth 1:10m Admin-0 / Admin-1 (v5.1.2, public domain) |
 | Temperature | NASA POWER Monthly & Annual API, parameter `T2M` (MERRA-2) |
 
@@ -75,17 +81,20 @@ No database. Processed data lives in files under `Server/data/` (git-ignored).
 
 ## Quick start
 
-**Prerequisites:** Node.js 20.12 or newer, and a free
-[Cesium ion](https://ion.cesium.com/tokens) access token.
+**Prerequisites:** Node.js 20.12 or newer, a free
+[Cesium ion](https://ion.cesium.com/tokens) token, and (for the Copilot) a
+[Gemini API key](https://aistudio.google.com/apikey).
 
 ### 1. Server
 
 ```bash
 cd Server
 npm install
-npm run data:geo        # one-off: downloads Natural Earth and builds boundary files (needs internet)
-npm test                # optional: unit tests
-npm run dev             # http://localhost:4000
+cp .env.example .env            # Windows: copy .env.example .env  — then add GEMINI_API_KEY
+npm run data:geo                # one-off: boundaries (needs internet)
+npm run data:temperature        # one-off: NASA temperature grid (see below)
+npm test                        # optional
+npm run dev                     # http://localhost:4000
 ```
 
 ### 2. Client
@@ -93,7 +102,7 @@ npm run dev             # http://localhost:4000
 ```bash
 cd Client
 npm install
-cp .env.example .env.local     # Windows: copy .env.example .env.local
+cp .env.example .env.local      # Windows: copy .env.example .env.local
 ```
 
 Edit `Client/.env.local` so it contains **exactly one line** — no quotes, no
@@ -103,25 +112,14 @@ spaces, and the value starts with `eyJ`:
 VITE_CESIUM_ION_TOKEN=eyJhbGciOi...your_whole_token...
 ```
 
-Then:
-
-```bash
-npm run dev             # http://localhost:5173  (proxies /api to :4000)
-```
-
-Vite only reads `.env.local` at startup — restart it after any change.
-
-### 3. See the globe
-
-Open <http://localhost:5173>. Geography works as soon as `data:geo` has run. The
-temperature layer appears after the next step.
+Then `npm run dev` (<http://localhost:5173>, proxies `/api` to `:4000`). Vite only
+reads `.env.local` at startup — restart it after any change.
 
 ---
 
 ## 4. Build the temperature data
 
-This is a one-off step. The browser never calls NASA; the server serves a
-pre-built grid.
+A one-off step. The browser never calls NASA; the server serves a pre-built grid.
 
 ```bash
 cd Server
@@ -131,23 +129,18 @@ npm run data:temperature                         # full globe (thousands of requ
 npm run dev                                      # restart so the server loads the data
 ```
 
-Notes:
-
-- **Start with `--probe`.** It fetches one small tile and prints the response
-  keys. The parser assumes the documented POWER JSON layout; if `--probe` shows
-  something different, the parser needs a small adjustment.
-- **It is resumable.** Every tile is cached in `Server/data/raw/power/`. An
-  interrupted run continues where it stopped; nothing is requested twice.
-- **It is long.** A full globe is thousands of regional requests (about 4.5° per
-  tile, limited to one parameter and roughly 100 grid points each). Failures
-  retry with back-off, including on HTTP 429. Run a `--bbox` build first to
-  verify everything end to end.
-- **A `--bbox` build is partial.** The heatmap only fills that box, and global
-  statistics are reported as missing rather than estimated.
+- **Resumable.** Every tile is cached in `Server/data/raw/power/`; nothing is
+  requested twice.
+- **Long.** A full globe is thousands of regional requests. Failures retry with
+  back-off (including HTTP 429).
+- **POWER's regional endpoint needs at least a 2° latitude range.** The build
+  script widens thin tiles for the request and then keeps only the points that
+  belong to the original tile.
+- **A `--bbox` build is partial.** The heatmap fills only that box and global
+  statistics are reported as missing (the Copilot will refuse to analyse "global"
+  in that case rather than invent a value).
 - The build refuses to publish obviously broken data (no valid baseline cells,
-  or implausible temperatures).
-
-### Build options
+  implausible temperatures).
 
 | Option | Default | Meaning |
 |---|---|---|
@@ -158,8 +151,163 @@ Notes:
 | `--tile deg` | `4.5` | Tile size in degrees |
 | `--concurrency n` | `2` | Parallel requests |
 
-To use the WMO-standard 1991–2020 normal instead, run
-`npm run data:temperature -- --start 1991 --baseline 1991-2020` (a larger download).
+For the WMO-standard normal use
+`npm run data:temperature -- --start 1991 --baseline 1991-2020` (larger download).
+
+---
+
+## Screen layout and responsive design
+
+**Rule: nothing floats over the globe except small corner overlays.** The screen
+is a grid and every panel has its own cell, so the graph, the Copilot and the
+globe can never cover each other. (Earlier versions used absolutely positioned
+panels, which is what caused the overlaps.)
+
+### Wide layout — width ≥ 1024 px (desktops, laptops, iPad landscape / iPad Pro)
+
+```
+┌────────────────────────────────────────────────────────────┐
+│ Navbar                                                      │
+├───────────────┬────────────────────────────────────────────┤
+│ Side panel    │  Globe        [region chip]     [legend]    │
+│  tabs:        │                                             │
+│  Explore      ├────────────────────────────────────────────┤
+│  Copilot      │  Timeline bar: ▶ Play ↺  2014  ──●──  1×  Chart ▾│
+│               ├────────────────────────────────────────────┤
+│ (scrolls)     │  Chart dock (collapsible) + comparison table│
+└───────────────┴────────────────────────────────────────────┘
+```
+
+- **Explore** tab: search, continent / country selectors, selected-region card,
+  temperature statistics, clicked coordinates.
+- **Copilot** tab: the chat (a conversation survives switching tabs).
+- The chart dock opens by default on screens at least 780 px tall and collapses
+  on shorter ones (use the **Chart** button in the timeline bar).
+
+### Stacked layout — width < 1024 px (phones, iPad portrait)
+
+```
+┌──────────────────────────┐
+│ Navbar                   │
+│ Globe  [chip]   [legend] │
+│ Timeline bar             │
+├──────────────────────────┤
+│ Tabs: Explore Chart Copilot  ⌄ │
+│ Bottom sheet (scrolls)   │
+└──────────────────────────┘
+```
+
+- The **timeline bar always stays under the globe**, so you can play the
+  animation while reading any tab.
+- Tap the active tab or the chevron to collapse the sheet and give the globe the
+  full screen. The sheet starts collapsed on screens shorter than 700 px.
+- The timeline wraps to two rows below 700 px; the legend shrinks and can be
+  collapsed to a colour bar.
+
+### Details
+
+- The same Cesium viewer is used in both layouts (the globe never moves in the
+  React tree), so resizing a window or rotating an iPad does **not** rebuild it.
+- Touch devices: controls are at least 42 px tall and inputs use 16 px text so
+  iOS does not zoom when focusing them. Safe-area insets (notches, home bar) are
+  respected; the page uses `100dvh` so mobile browser toolbars don't clip it.
+- Text sizes were raised (labels ≥ 10 px, body 12–13.5 px) and share one set of
+  colour and size tokens in `Client/src/App.css`.
+
+---
+
+## AI Copilot
+
+The Copilot explains temperature patterns for **the region and year you are
+studying**, using only evidence computed on the server from the same dataset that
+draws the globe and the graph. It uses Google's Gemini API and never sees raw
+data you didn't select.
+
+### Features
+
+- Natural-language questions about regional patterns, anomalies and trends —
+  including the **global** view (no region selected).
+- **Evidence-grounded**: every question is sent together with server-built
+  evidence; the model is instructed never to invent numbers.
+- **Aware of what is on screen**: the selected year, the chart view
+  (anomaly / annual mean) and whether comparison lines are shown.
+- **Transparent**: chips show the data in view, **"What the Copilot sees"**
+  expands the exact digest, and every answer carries a "Based on …" line.
+- Conversation history for follow-ups (reset when the region changes, *not* when
+  the year changes, so playing the timeline never wipes the chat).
+- Scientific guard-rails: no causal claims, no statistical-significance claims,
+  limitations and missing data are mentioned.
+- Markdown rendering and graceful errors (not configured, busy, invalid input).
+
+### The data pipeline
+
+```
+ Globe / timeline / chart state in the browser
+   region id | null (global),  selected year,  chart mode,  compare on/off
+        │   (selectors only — no numbers ever leave the browser)
+        ▼
+ POST /api/ai/chat   { context, message, history }          GET /api/ai/context
+        │                                                          │
+        ▼                                                          │
+ studyContext.service.js  ◄─────────────────────────────────────────┘
+   • validates selectors
+   • resolves them with the SAME functions the chart uses
+     (getRegionTimeline → area-weighted series, trend, periods, parent, global)
+   • precomputes: rank of the selected year, change from the previous year,
+     difference from global / parent, extremes, warmest & coolest grid cell
+     (with coordinates) and share of area above baseline
+   • attaches limitations + dataset provenance
+        │
+        ▼
+ earthCopilot.service.js  →  Gemini (system rules + evidence JSON + question)
+        │
+        ▼
+ { answer, basedOn: <digest> }  →  chat panel (rendered as Markdown)
+```
+
+Because the Copilot and the chart both call `getRegionTimeline`, they cannot
+disagree. The language model is not asked to do arithmetic: ranks, differences
+and extremes arrive precomputed.
+
+### Endpoints
+
+`POST /api/ai/chat`
+
+```json
+{
+  "context": { "regionId": "IND", "selectedYear": 2016, "chartMode": "anomaly", "compare": true },
+  "message": "Is 2016 unusual for India?",
+  "history": []
+}
+```
+
+- `regionId`: a region id, or `null` / `"GLOBAL"` for the whole globe.
+- `selectedYear`: a year in the dataset (defaults to the latest).
+- `chartMode`: `"anomaly"` or `"mean"`.
+- A bare top-level `regionId` (older clients) is still accepted.
+- Response: `{ answer, region, regionName, basedOn, evidence }`.
+
+`GET /api/ai/context?regionId=&selectedYear=&chartMode=&compare=&full=true`
+
+Returns the digest (and with `full=true` the complete evidence JSON) for a view.
+**Works without an API key**, so the pipeline can be inspected and tested on its
+own, for example:
+
+```bash
+curl "localhost:4000/api/ai/context?regionId=IND&selectedYear=2016"
+```
+
+### Configuration
+
+Add to `Server/.env` (never in the client, never committed):
+
+```
+GEMINI_API_KEY=your_gemini_api_key
+GEMINI_MODEL=            # optional, default gemini-3.5-flash-lite
+```
+
+Without a key the chat explains how to configure it; the rest of the app is
+unaffected.
 
 ---
 
@@ -171,41 +319,34 @@ earth-nature/
 │   ├── .env.example
 │   ├── vite.config.js                 # dev proxy: /api -> http://localhost:4000
 │   └── src/
-│       ├── App.jsx                    # composes globe, panels, timeline
+│       ├── App.jsx                    # layout grid; owns selection, timeline, chart view
 │       ├── components/
-│       │   ├── globe/
-│       │   │   ├── EarthGlobe.jsx     # Cesium viewer, click picking, load fallbacks
-│       │   │   ├── BoundaryLayer.jsx  # selected-region outline + camera fly-to
-│       │   │   └── TemperatureLayer.jsx  # per-year imagery layers, cross-fade
+│       │   ├── globe/                 # EarthGlobe, BoundaryLayer, TemperatureLayer
+│       │   ├── layout/                # Navbar, WorkspacePanel (tabs/sheet), RegionChip, LocationPanel
 │       │   ├── geography/             # RegionSearch, RegionSelector, CountrySelector
-│       │   ├── temperature/           # Legend, TimelineControls, Chart, Statistics, Comparison
-│       │   ├── dashboard/             # RegionPanel, TemperatureDashboard
-│       │   └── layout/                # Navbar, LocationPanel
-│       ├── hooks/                     # useRegionSelection, useTemperatureData,
+│       │   ├── temperature/           # TimelineBar, Legend, Chart, Statistics, Comparison
+│       │   ├── dashboard/             # RegionPanel, TemperatureDashboard (chart + comparison)
+│       │   └── ai/                    # EarthCopilot (chat), CopilotContext (data in view)
+│       ├── hooks/                     # useLayoutMode, useRegionSelection, useTemperatureData,
 │       │                              # useTimeline, useRegionTimeline
-│       ├── services/                  # apiClient, regionApi, boundaryApi, temperatureApi
+│       ├── services/                  # apiClient, regionApi, boundaryApi, temperatureApi, aiApi
 │       ├── utils/                     # geoUtils, temperatureColor, temperatureRaster, cesiumToken
-│       └── styles/                    # geography.css, temperature.css
+│       └── styles/                    # App.css (tokens + layout), geography, temperature, copilot
 └── Server/
     ├── index.js                       # boot: load data, start Express
-    ├── scripts/
-    │   ├── build-geodata.js           # Natural Earth -> processed boundary files
-    │   └── build-temperature.js       # NASA POWER -> processed temperature grid
+    ├── scripts/                       # build-geodata.js, build-temperature.js
     ├── src/
     │   ├── app.js
     │   ├── config/                    # geography.config.js, nasa.config.js
-    │   ├── routes/ controllers/       # region, boundary, temperature
+    │   ├── routes/ controllers/       # region, boundary, temperature, ai
     │   ├── services/
     │   │   ├── geography/             # geoBuild, geoStore, region, boundary
     │   │   ├── nasa/nasaPower.service.js
-    │   │   └── analysis/              # temperatureBuild, temperatureStore,
-    │   │                              # anomaly, aggregation, temperatureAnalysis
+    │   │   ├── analysis/              # temperatureBuild/Store, anomaly, aggregation, temperatureAnalysis
+    │   │   └── ai/                    # studyContext.service.js (pipeline), earthCopilot.service.js (Gemini)
     │   └── utils/                     # geoProcessing, validators, response
-    ├── test/                          # geography.test.js, temperature.test.js
-    └── data/                          # generated, git-ignored
-        ├── raw/                       # downloaded source files and cached NASA tiles
-        ├── processed/                 # boundary index + geometry
-        └── temperature/               # meta.json, baseline.i16, t2m-<year>.i16
+    ├── test/                          # geography, temperature, studyContext tests
+    └── data/                          # generated, git-ignored (raw/, processed/, temperature/)
 ```
 
 ## Configuration
@@ -213,17 +354,17 @@ earth-nature/
 | File | Variable | Purpose |
 |---|---|---|
 | `Client/.env.local` | `VITE_CESIUM_ION_TOKEN` | Cesium ion token (required) |
-| `Client/.env.local` | `VITE_API_BASE_URL` | Absolute API origin for production builds (leave empty in dev) |
+| `Client/.env.local` | `VITE_API_BASE_URL` | Absolute API origin for production builds (empty in dev) |
 | `Client/.env.local` | `VITE_DEV_API_TARGET` | Override the dev proxy target (default `http://localhost:4000`) |
 | `Server/.env` | `PORT` | API port (default `4000`) |
-| `Server/.env` | `CLIENT_ORIGIN` | Comma-separated allowed browser origins (not needed with the Vite proxy) |
+| `Server/.env` | `CLIENT_ORIGIN` | Comma-separated allowed browser origins |
+| `Server/.env` | `GEMINI_API_KEY` | Gemini key for the Copilot (server only) |
+| `Server/.env` | `GEMINI_MODEL` | Optional model override |
 
 Scientific settings (baseline, grid size, coverage threshold, tile size, valid
-temperature range) live in `Server/src/config/nasa.config.js`. Boundary settings
-live in `Server/src/config/geography.config.js`.
-
-Never commit `.env.local` or `.env`; both are git-ignored. Do not share a zip of
-the repository that contains your token.
+range) are in `Server/src/config/nasa.config.js`; boundary settings in
+`geography.config.js`. Never commit `.env` / `.env.local`, and don't share a zip
+that contains them.
 
 ---
 
@@ -232,52 +373,45 @@ the repository that contains your token.
 Every response uses one envelope:
 
 ```json
-{
-  "data": { },
-  "meta": {
-    "source": "…",
-    "resolution": "…",
-    "baseline": "2001–2020 mean of each grid cell",
-    "units": "°C",
-    "missing": [ { "year": 2012, "reason": "…" } ]
-  },
-  "error": null
-}
+{ "data": { }, "meta": { "source": "…", "resolution": "…", "baseline": "2001–2020 mean of each grid cell",
+  "units": "°C", "missing": [ { "year": 2012, "reason": "…" } ] }, "error": null }
 ```
 
-On failure, `data` is `null` and `error` is `{ "code": "…", "message": "…" }`.
+On failure `data` is `null` and `error` is `{ "code": "…", "message": "…" }`.
 
 ### Regions
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/health` | Server status; whether geography and temperature data are loaded |
+| `GET /api/health` | Status; whether geography and temperature data are loaded |
 | `GET /api/regions/continents` | Continents with country counts and a camera box |
 | `GET /api/regions/countries?continent=&q=` | Countries (no geometry) |
-| `GET /api/regions/search?q=&level=country\|admin1\|all&limit=&parentRegionId=` | Diacritics-insensitive search over names, aliases and codes |
-| `GET /api/regions/locate?lat=&lon=&level=&parentRegionId=` | Which country (or division) contains a point; `data: null` over open ocean |
+| `GET /api/regions/search?q=&level=country\|admin1\|all&limit=&parentRegionId=` | Diacritics-insensitive search |
+| `GET /api/regions/locate?lat=&lon=&level=&parentRegionId=` | Region containing a point; `data: null` over ocean |
 | `GET /api/regions/:regionId` | One region's metadata |
-| `GET /api/regions/:regionId/boundary` | GeoJSON Feature (Polygon / MultiPolygon) |
-| `GET /api/regions/:countryId/administrative-divisions` | First-level divisions, or `available: false` with an explicit limitation message |
+| `GET /api/regions/:regionId/boundary` | GeoJSON Feature |
+| `GET /api/regions/:countryId/administrative-divisions` | First-level divisions, or `available: false` with a limitation message |
 
-Region ids: countries use ISO 3166-1 alpha-3 where it exists, otherwise Natural
-Earth's code (e.g. `KOS`); divisions use ISO 3166-2 where unique (e.g. `IN-RJ`),
-otherwise Natural Earth's `adm1_code`.
+Region ids: ISO 3166-1 alpha-3 for countries where it exists (else Natural Earth's
+code, e.g. `KOS`); ISO 3166-2 for divisions where unique (e.g. `IN-RJ`), else
+Natural Earth's `adm1_code`.
 
 ### Temperature
 
 | Endpoint | Description |
 |---|---|
-| `GET /api/temperature/global?startYear=&endYear=` | The temperature grids for all years (Int16, little-endian, base64), baseline grid, global series and summary |
+| `GET /api/temperature/global?startYear=&endYear=` | All yearly grids (Int16 LE, base64), baseline grid, global series and summary |
 | `GET /api/temperature/region/:regionId?selectedYear=` | One region's value for a year, plus summary |
-| `GET /api/temperature/region/:regionId/timeline?startYear=&endYear=` | Yearly series, trend, period averages, parent-region and global series, grid coverage, notes |
+| `GET /api/temperature/region/:regionId/timeline?startYear=&endYear=` | Yearly series, trend, period averages, parent and global series, grid coverage, notes |
 
-Grid encoding: stored value = round(°C × 100); `-32768` means no data. Row 0 is
-the northernmost row; column 0 starts at longitude −180°. The client computes
-anomaly as year value − baseline value, per cell.
+Grid encoding: stored value = round(°C × 100); `-32768` = no data; row 0 is the
+northernmost row; column 0 starts at longitude −180°. Anomaly = year value −
+baseline value, per cell. Without a built dataset these return HTTP 503
+`TEMPERATURE_DATA_NOT_BUILT` and the rest of the app keeps working.
 
-If the dataset has not been built, temperature endpoints return HTTP 503 with
-code `TEMPERATURE_DATA_NOT_BUILT`; the rest of the app keeps working.
+### AI
+
+`POST /api/ai/chat` and `GET /api/ai/context` — see [AI Copilot](#ai-copilot).
 
 ---
 
@@ -286,223 +420,121 @@ code `TEMPERATURE_DATA_NOT_BUILT`; the rest of the app keeps working.
 **Variable.** NASA POWER `T2M`: air temperature at 2 metres from the MERRA-2
 reanalysis, over land and ocean. It is **not** land-surface temperature.
 
-**Annual value.** POWER's annual value for each year, or the mean of all 12
-monthly values when all 12 are valid. Fill values (−999) and values outside
-−100…70 °C are invalid. Nothing is filled or interpolated.
+**Annual value.** POWER's annual value, or the mean of all 12 monthly values when
+all 12 are valid. Fill values (−999) and values outside −100…70 °C are invalid.
+Nothing is filled or interpolated.
 
-**Grid.** The native points (about 0.5° latitude × 0.625° longitude) are averaged
-into 1° × 1° cells. A cell is valid for a year only if **every** native point in
-it is valid that year.
+**Grid.** Native points (about 0.5° × 0.625°) are averaged into 1° cells. A cell is
+valid for a year only if **every** native point in it is valid that year.
 
 **Baseline and anomaly.** Each cell's baseline is its own mean over 2001–2020
-(at least 16 valid years). Anomaly = annual mean − that cell's baseline. The
-colours on the globe, legend and graph show anomaly, **not** absolute temperature.
+(≥ 16 valid years). Anomaly = annual mean − that cell's baseline. Colours on the
+globe, legend and graph show anomaly, **not** absolute temperature.
 
 **Regional averages.** Each cell is weighted by `cos(latitude) × f`, where `f` is
-the fraction of the cell inside the region polygon (estimated on a 5 × 5 lattice
-per cell with an exact scanline fill). Only cells with a valid year *and* a valid
-baseline are used, so anomaly = mean temperature − baseline over the same cells.
-A year needs at least 50 % valid area-weighted coverage; otherwise it is reported
-missing with the coverage percentage.
+the fraction of the cell inside the region polygon (5 × 5 sampling lattice, exact
+scanline fill). Only cells with a valid year *and* baseline are used. A year needs
+≥ 50 % valid area-weighted coverage, otherwise it is reported missing.
 
-**Trend and periods.** Trend is an ordinary least-squares line through the yearly
-anomalies (needs ≥ 10 valid years), reported per decade with its standard error.
-"Recent" is the last 10 years, "historical" is everything earlier in range. The
-trend is **descriptive**: it shows how the series changed, not why.
+**Trend and periods.** Ordinary least squares through the yearly anomalies
+(≥ 10 valid years), per decade with its standard error. "Recent" = last 10 years,
+"historical" = earlier years in range. The trend is **descriptive** — it shows how
+the series changed, not why, and no significance test is implemented.
 
-**Colour classes (anomaly, °C).**
-
-| Class | Colour | Range |
-|---|---|---|
-| Strong decrease | dark blue | ≤ −1.5 |
-| Moderate decrease | blue | −1.5 to −0.75 |
-| Slight decrease | light blue | −0.75 to −0.15 |
-| Near zero | neutral grey | −0.15 to +0.15 |
-| Slight increase | yellow | +0.15 to +0.6 |
-| Small increase | orange | +0.6 to +1.2 |
-| Moderate increase | red | +1.2 to +2.0 |
-| Strong increase | dark red | ≥ +2.0 |
-
-These thresholds are a design choice and live in
-`Client/src/utils/temperatureColor.js`.
+**Colour classes (anomaly, °C).** ≤ −1.5 dark blue · −1.5…−0.75 blue ·
+−0.75…−0.15 light blue · ±0.15 neutral · 0.15…0.6 yellow · 0.6…1.2 orange ·
+1.2…2.0 red · ≥ 2.0 dark red (`Client/src/utils/temperatureColor.js`).
 
 ## Limitations
 
-- **Resolution is coarse.** Data is 1° cells (about 110 km) averaged from a
-  ~50 km source. It cannot describe cities or street-level conditions. Regions
-  smaller than about 3 cells are flagged, and regions too small to sample take
-  the value of their centre cell, with a warning.
-- **Boundaries are approximate.** Natural Earth 1:10m is a generalised dataset,
-  not survey-grade. Disputed borders follow Natural Earth's choices.
-- **First-level divisions** depend on Natural Earth coverage and granularity,
-  which may not match each country's official divisions. Countries without data
-  are reported as such; no boundaries are invented.
-- **"Global" is not NASA's official global temperature.** It is an area-weighted
-  mean of this reanalysis grid, not the GISS surface temperature analysis.
-- **Reanalysis, not raw observations.** MERRA-2 assimilates observations into a
-  model; long-term trends can be affected by changes in the observing system.
-- **Continent view** is a camera framing box only; continents have no boundary
-  polygon. Europe's box is wide because Russia is classed as Europe.
-- **Antarctica** is outlined but not filled (a polygon along the pole cannot be
-  filled correctly on a globe).
-- **Click picking** uses the ellipsoid, so a click on a steep mountain at a low
-  camera angle can land slightly off.
-- **Large archipelagos** (Canada, Indonesia) draw one entity per polygon ring;
-  switching to a ground primitive is the upgrade path if it feels slow.
-- **Server memory:** country geometry is held in memory; division geometry loads
-  per country on demand.
+- **Coarse resolution.** 1° cells (~110 km) averaged from a ~50 km source. Regions
+  smaller than about 3 cells are flagged; those too small to sample take their
+  centre cell's value, with a warning.
+- **Reanalysis, not observations.** MERRA-2 assimilates observations into a model;
+  regional trends can be affected by model and observing-system changes. Check
+  surprising regional results against observation-based records — for example the
+  build checked during development gave **negative 2001–2025 trends for India and
+  Rajasthan**, which deserves cross-checking before being interpreted.
+- **"Global" is not NASA's official global temperature** (GISS); it is an
+  area-weighted mean of this grid.
+- **Boundaries are approximate** (Natural Earth 1:10m); disputed borders follow
+  its choices. Division coverage depends on Natural Earth.
+- **Continents** have no polygon, only a camera box (Europe's is wide because
+  Russia is classed as Europe). **Antarctica** is outlined but not filled.
+- **Click picking** uses the ellipsoid; a click on a steep mountain at a low camera
+  angle can land slightly off.
+- **Large archipelagos** (Canada, Indonesia) draw one entity per polygon ring.
+- **The Copilot can still make mistakes.** It is constrained by rules and given
+  precomputed evidence, but it is a language model; it cannot see anything the
+  evidence doesn't contain, and answers are not peer-reviewed.
+- **Layout is verified by render tests, not on devices.** Please test real phones,
+  iPads and browsers (especially Safari) and report issues.
 
 ## Testing
 
 ```bash
-cd Server
-npm test
+cd Server && npm test
 ```
 
-26 tests cover boundary building (including Natural Earth's `-99` codes),
-search, point-in-polygon, the NASA response parser and retry logic, grid
-building, area-weighted aggregation, trend recovery, and missing-data handling.
-They use small **synthetic** fixtures (fictional countries, made-up temperatures
-with a known trend) to verify the maths — no test data is ever shipped as real
+32 tests cover boundary building (including Natural Earth's `-99` codes), search,
+point-in-polygon, the NASA parser and retry logic, grid building, area-weighted
+aggregation, trend recovery, missing-data handling, and the Copilot's study
+context (selector validation, selected-year evidence matching the chart's series
+exactly, precomputed rank / differences, spatial snapshot, refusal on partial
+data). They use small **synthetic** fixtures — no test data is shipped as real
 data.
 
-Not covered by automated tests: the Express wiring, the live NASA response, and
-everything that runs in the browser (Cesium rendering, the chart, the timeline).
+Not covered automatically: Express wiring, the live NASA response, the live Gemini
+call, and everything in the browser.
 
 ### Manual check list
 
-1. `curl localhost:4000/api/health` reports geography (and temperature) ready.
-2. Search "Brazil"; click France and Australia; click the ocean (a notice, not an
+1. `curl localhost:4000/api/health` reports geography and temperature ready.
+2. `curl "localhost:4000/api/ai/context?regionId=IND&selectedYear=2016"` returns a
+   digest (works without a Gemini key).
+3. Search "Brazil"; click France and Australia; click the ocean (a notice, not an
    error).
-3. Press Play: the heatmap should cross-fade year to year and the graph's
-   vertical marker should follow.
-4. Drag the slider while paused; the year, globe, graph and panel should agree.
-5. Select a very small country: a low-resolution warning should appear.
-6. Stop the server mid-session: the UI should show an error message, not a blank
-   screen.
+4. Press Play: the heatmap cross-fades and the chart marker follows. Open the
+   Copilot tab mid-animation: the chips show the current year.
+5. Resize the window across 1024 px, or rotate an iPad: the globe must stay put
+   and nothing may overlap.
+6. Ask the Copilot "Is this year unusual?" — the answer's "Based on" line must show
+   the year on the slider.
 
 ## Troubleshooting
 
 | Symptom | Cause and fix |
 |---|---|
-| Black screen, no planet; console shows **401** from `api.cesium.com` | The Cesium token is invalid or malformed. Check `Client/.env.local` has exactly one `VITE_CESIUM_ION_TOKEN=eyJ…` line (no quotes, no repeated variable name), restart `npm run dev`, or create a fresh token at ion.cesium.com/tokens. |
-| Orange message box at the bottom right | The globe fell back to a smooth ellipsoid or the built-in Natural Earth map; the message states what failed to load. |
-| "Cesium ion token missing / looks malformed" | The globe area explains the fix; see the first row. |
+| Black screen, **401** from `api.cesium.com` | Invalid or malformed Cesium token. `Client/.env.local` must be exactly one `VITE_CESIUM_ION_TOKEN=eyJ…` line; restart Vite or create a fresh token. |
+| Orange box on the globe | The globe fell back to a smooth ellipsoid / built-in map; the message says what failed. |
+| Copilot says it is not configured | Add `GEMINI_API_KEY` to `Server/.env` and restart the server. |
+| Copilot says it is busy | Gemini returned 429/503; the server already retried — wait and ask again. |
+| Copilot refuses "Global" | The temperature dataset is partial (`--bbox` build); rebuild the full globe. |
 | Server exits: "Geography data not found" | Run `npm run data:geo` in `Server`. |
-| Server warns "Temperature data not found" | Run `npm run data:temperature` (see above), then restart the server. The globe still works without it. |
-| "Cannot reach the EarthExplorer server" | Start the server (`npm run dev` in `Server`) and keep the Vite dev server running so `/api` is proxied. |
-| `data:temperature` fails with "No grid cell has a valid baseline" | The NASA response was not parsed as expected. Run with `--probe` and compare the structure with the parser in `Server/src/services/nasa/nasaPower.service.js`. |
-| `data:temperature` is slow or hits HTTP 429 | The script backs off and retries automatically; reduce `--concurrency` to 1, or build a smaller `--bbox` first. Cached tiles are never re-downloaded. |
-| Data build blocked by a firewall | For boundaries, download the two files named in `geography.config.js` and run `npm run data:geo -- --source <folder>`. |
+| Server warns "Temperature data not found" | Run `npm run data:temperature`, restart. |
+| "Cannot reach the EarthExplorer server" | Start the server; keep Vite running so `/api` is proxied. |
+| `data:temperature` fails with "No grid cell has a valid baseline" | Parser mismatch; run `--probe` and compare with `nasaPower.service.js`. |
+| `data:temperature` slow / HTTP 429 | It backs off automatically; use `--concurrency 1` or a smaller `--bbox`. |
 
 ## Roadmap
 
-- **Milestone 2 — administrative divisions in the UI:** state/province selector,
-  faint division outlines inside the selected country, click-through selection,
-  comparison with parent country and global (server side already supports it).
-- **Milestone 6 — polish:** rendering performance for large archipelagos,
-  tablet layout, wider testing across countries.
-- Possible: additional NASA datasets (the grid pipeline is parameter-driven),
-  finer grid for regional views, geoBoundaries to fill Natural Earth gaps.
+- **Administrative divisions in the UI:** state/province selector, faint division
+  outlines inside a country, click-through, comparison with parent country and
+  global (the server already supports it).
+- Test on real phones and tablets; collect layout feedback.
+- Copilot: optional streaming of answers; suggested questions driven by notable
+  years in the data.
+- Possible: more NASA datasets, a finer grid for regional views, geoBoundaries to
+  fill Natural Earth gaps.
 
 ## Data sources and attribution
 
-- **Temperature:** NASA Prediction Of Worldwide Energy Resources (POWER),
-  Monthly & Annual API — MERRA-2 (NASA GMAO), parameter T2M.
-  <https://power.larc.nasa.gov/> · API docs:
+- **Temperature:** NASA POWER Monthly & Annual API — MERRA-2 (NASA GMAO),
+  parameter T2M. <https://power.larc.nasa.gov/> · docs:
   <https://power.larc.nasa.gov/docs/services/api/temporal/monthly/>
 - **Boundaries:** Natural Earth, public domain. <https://www.naturalearthdata.com/>
 - **Globe and imagery:** CesiumJS and Cesium ion. <https://cesium.com/>
+- **AI:** Google Gemini API.
 
-This is a hackathon project: the visualisations describe how a reanalysis
-product changed over time. They do not, on their own, establish why.
-
-🤖 EarthExplorer AI Copilot
-
-EarthExplorer AI Copilot is an AI-powered assistant that helps users understand regional temperature data through natural-language conversations. It uses Google's Gemini API to generate contextual, evidence-grounded responses based on the available temperature statistics.
-
-✨ Features
-
-- Natural Language Interaction: Ask questions about regional temperature patterns and historical trends.
-- Gemini AI Integration: Uses Google's Gemini API to understand questions and generate informative responses.
-- Evidence-Grounded Responses: Provides answers using actual regional temperature statistics instead of relying solely on general AI knowledge.
-- Contextual Conversation: Supports conversation history for follow-up questions.
-- Scientific Integrity: Avoids unsupported claims about climate causation or statistical significance.
-- Error Handling: Handles invalid regions and AI service failures gracefully.
-- Markdown Rendering: Displays structured AI responses in an easy-to-read format.
-
-🏗️ Architecture
-
-The AI Copilot follows a request-and-response architecture:
-
-1. User Query: The user submits a question through the React chat interface.
-2. Frontend API: The frontend sends the question, selected region, and conversation history to the backend.
-3. Evidence Retrieval: The backend gathers relevant regional temperature statistics.
-4. Prompt Construction: The retrieved evidence and conversation context are provided to Gemini.
-5. AI Generation: Gemini generates a response grounded in the supplied evidence.
-6. Response Display: The backend returns the response, which is rendered in the frontend chat interface.
-
-User
-  |
-  v
-React AI Chat Interface
-  |
-  v
-POST /api/ai/chat
-  |
-  v
-Express AI Controller
-  |
-  v
-Earth Copilot Service
-  |
-  +---- Retrieve Regional Temperature Evidence
-  |
-  +---- Build Context-Aware Prompt
-  |
-  v
-Google Gemini API
-  |
-  v
-AI-Generated Response
-  |
-  v
-React Chat Interface
-
-🛠️ Technology Stack
-
-Layer| Technology
-Frontend| React
-Styling| CSS
-Markdown Rendering| React Markdown
-Backend| Node.js, Express.js
-AI Model Integration| Google Gemini API
-API Communication| REST API
-
-⚙️ Environment Configuration
-
-Add your Gemini API key to the backend environment file:
-
-"Server/.env"
-
-GEMINI_API_KEY=your_gemini_api_key
-
-Never expose your API key in frontend code or commit your ".env" file to GitHub.
-
-🔌 API Endpoint
-
-POST "/api/ai/chat"
-
-Example request:
-
-{
-  "regionId": "IND",
-  "message": "What was the temperature trend in India?",
-  "history": []
-}
-
-The endpoint returns an AI-generated answer along with relevant metadata and error information when applicable.
-
-🔬 Scientific Reliability
-
-The Copilot is designed to distinguish observed temperature patterns from scientific conclusions. It uses available regional data as evidence and avoids presenting descriptive trends as proof of causation or statistical significance.
+This is a hackathon project: the visualisations describe how a reanalysis product
+changed over time. They do not, on their own, establish why.

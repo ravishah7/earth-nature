@@ -1,44 +1,75 @@
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useMemo } from "react";
 
 import EarthGlobe from "./components/globe/EarthGlobe";
 import BoundaryLayer from "./components/globe/BoundaryLayer";
+import TemperatureLayer from "./components/globe/TemperatureLayer";
 import Navbar from "./components/layout/Navbar";
 import LocationPanel from "./components/layout/LocationPanel";
+import RegionChip from "./components/layout/RegionChip";
+import WorkspacePanel from "./components/layout/WorkspacePanel";
 import RegionSearch from "./components/geography/RegionSearch";
 import RegionSelector from "./components/geography/RegionSelector";
 import RegionPanel from "./components/dashboard/RegionPanel";
-import TemperatureLayer from "./components/globe/TemperatureLayer";
+import TemperatureDashboard from "./components/dashboard/TemperatureDashboard";
 import TemperatureLegend from "./components/temperature/TemperatureLegend";
 import TemperatureStatistics from "./components/temperature/TemperatureStatistics";
-import TemperatureDashboard from "./components/dashboard/TemperatureDashboard";
+import TimelineBar from "./components/temperature/TimelineBar";
+import EarthCopilot from "./components/ai/EarthCopilot";
+
 import { useTemperatureData } from "./hooks/useTemperatureData";
 import { useTimeline } from "./hooks/useTimeline";
 import { useRegionTimeline } from "./hooks/useRegionTimeline";
 import { useRegionSelection } from "./hooks/useRegionSelection";
+import { useLayoutMode, useMediaQuery } from "./hooks/useLayoutMode";
 import { flyHome, flyToBbox } from "./utils/geoUtils";
-import EarthCopilot from "./components/ai/EarthCopilot";
-import "./styles/copilot.css";
 
 import "./App.css";
 import "./styles/geography.css";
 import "./styles/temperature.css";
+import "./styles/copilot.css";
+
+const TABS = {
+  wide: ["explore", "copilot"],
+  stacked: ["explore", "chart", "copilot"],
+};
 
 function App() {
+  const layout = useLayoutMode(); // "wide" | "stacked"
+  const roomy = useMediaQuery("(min-width: 1024px) and (min-height: 780px)");
+
   const [location, setLocation] = useState(null);
   const [viewer, setViewer] = useState(null);
   const selection = useRegionSelection();
   const { selectByCoordinates, selectRegion, clear } = selection;
 
-  // Temperature: one dataset, one timeline, one selected region — the globe,
-  // chart and statistics all read from these, so they can never disagree.
+  // One dataset, one timeline, one selected region: the globe, chart,
+  // statistics AND the AI Copilot all read from these, so they cannot disagree.
   const temperature = useTemperatureData();
   const years = temperature.data?.years;
   const timeline = useTimeline({ min: years?.[0] ?? 2001, max: years?.at(-1) ?? 2025 });
   const regionTimeline = useRegionTimeline(selection.region?.id ?? null, temperature.data);
 
-  // Clicking the globe records the coordinates (existing behaviour) and
-  // resolves which country contains the point.
+  // What the chart is showing (lifted so the Copilot knows too).
+  const [chartView, setChartView] = useState({ mode: "anomaly", compare: true });
+
+  // ----- layout state -----
+  const [tab, setTab] = useState("explore");
+  const [sheetOpen, setSheetOpen] = useState(() => window.innerHeight >= 700);
+  const [chartOpenChoice, setChartOpenChoice] = useState(null); // null = automatic
+  const [legendOpenChoice, setLegendOpenChoice] = useState(null);
+  const chartOpen = chartOpenChoice ?? roomy;
+  const legendOpen = legendOpenChoice ?? roomy;
+
+  const tabs = TABS[layout];
+  const activeTab = tabs.includes(tab) ? tab : "explore";
+
+  const handleTab = useCallback((id) => {
+    setTab(id);
+    setSheetOpen(true);
+  }, []);
+
+  // Clicking the globe records coordinates and resolves the country there.
   const handleLocationSelect = useCallback((coordinates) => {
     setLocation(coordinates);
     selectByCoordinates(coordinates.latitude, coordinates.longitude);
@@ -50,68 +81,102 @@ function App() {
     else flyHome(viewer);
   }, [viewer]);
 
+  // The pipeline to the Copilot: selectors only (the server resolves numbers).
+  const studyContext = useMemo(() => ({
+    regionId: selection.region?.id ?? null,
+    regionName: selection.region?.name ?? "Global",
+    selectedYear: timeline.year,
+    chartMode: chartView.mode,
+    compare: chartView.compare,
+    playing: timeline.playing,
+  }), [selection.region, timeline.year, timeline.playing, chartView]);
+
+  const baselineLabel = temperature.data?.meta.baseline.replace(" mean of each grid cell", "");
+
+  const chart = (
+    <TemperatureDashboard
+      temperature={temperature}
+      timeline={timeline}
+      regionTimeline={regionTimeline}
+      chartView={chartView}
+      onChartViewChange={setChartView}
+    />
+  );
+
+  const panes = {
+    explore: (
+      <>
+        <RegionSearch onSelect={selectRegion} />
+        <RegionSelector
+          selectedRegion={selection.region}
+          onSelect={selectRegion}
+          onContinentFocus={handleContinentFocus}
+        />
+        <RegionPanel
+          region={selection.region}
+          loading={selection.loading}
+          error={selection.error}
+          notice={selection.notice}
+          onReset={clear}
+        />
+        <TemperatureStatistics
+          timelineData={regionTimeline.data}
+          year={timeline.year}
+          status={regionTimeline.status}
+          error={regionTimeline.error}
+        />
+        <LocationPanel location={location} />
+      </>
+    ),
+    chart: layout === "stacked" && activeTab === "chart" ? chart : null,
+    copilot: <EarthCopilot context={studyContext} ready={temperature.status === "ready"} />,
+  };
+
   return (
     <main className="app-shell">
+      <Navbar />
 
-      {/* Interactive 3D Earth */}
-      <EarthGlobe
-        onLocationSelect={handleLocationSelect}
-        onViewerReady={setViewer}
-      />
+      <div className={`workspace workspace--${layout}`}>
 
-      {/* Selected region outline + camera movement */}
-      <BoundaryLayer viewer={viewer} boundary={selection.boundary} />
+        {/* Globe, timeline and (wide layout) chart dock */}
+        <section className="center">
+          <div className="globe-stage">
+            <EarthGlobe onLocationSelect={handleLocationSelect} onViewerReady={setViewer} />
+            <BoundaryLayer viewer={viewer} boundary={selection.boundary} />
+            <TemperatureLayer viewer={viewer} data={temperature.data} timeline={timeline} />
 
-      {/* Year-by-year anomaly heatmap (one imagery layer per year, cross-faded) */}
-      <TemperatureLayer viewer={viewer} data={temperature.data} timeline={timeline} />
+            <div className="stage-top-left">
+              <RegionChip region={selection.region} loading={selection.loading} onReset={clear} />
+            </div>
+            {temperature.status === "ready" && (
+              <div className="stage-top-right">
+                <TemperatureLegend
+                  baselineLabel={baselineLabel}
+                  open={legendOpen}
+                  onToggle={() => setLegendOpenChoice(!legendOpen)}
+                />
+              </div>
+            )}
+          </div>
 
-      {/* Website interface */}
-      <div className="interface-overlay">
-
-        <Navbar />
-
-        <div className="left-content geo-column">
-          <RegionSearch onSelect={selectRegion} />
-
-          <RegionSelector
-            selectedRegion={selection.region}
-            onSelect={selectRegion}
-            onContinentFocus={handleContinentFocus}
+          <TimelineBar
+            timeline={timeline}
+            temperature={temperature}
+            chartToggle={layout === "wide" ? { open: chartOpen, onToggle: () => setChartOpenChoice(!chartOpen) } : null}
           />
 
-          <RegionPanel
-            region={selection.region}
-            loading={selection.loading}
-            error={selection.error}
-            notice={selection.notice}
-            onReset={clear}
-          />
+          {layout === "wide" && chartOpen && <div className="dock-chart">{chart}</div>}
+        </section>
 
-          <TemperatureStatistics
-            timelineData={regionTimeline.data}
-            year={timeline.year}
-            status={regionTimeline.status}
-            error={regionTimeline.error}
-          />
-
-          <LocationPanel location={location} />
-        </div>
-
-        {temperature.status === "ready" && (
-          <TemperatureLegend
-            baselineLabel={temperature.data.meta.baseline.replace(" mean of each grid cell", "")}
-          />
-        )}
-
-        <TemperatureDashboard
-          temperature={temperature}
-          timeline={timeline}
-          regionTimeline={regionTimeline}
-        />
-
-        <EarthCopilot
-          regionId={selection.region?.id ?? null}
-          regionName={selection.region?.name ?? ""}
+        {/* Left side panel (wide) / bottom sheet (stacked) */}
+        <WorkspacePanel
+          layout={layout}
+          tabs={tabs}
+          activeTab={activeTab}
+          onTab={handleTab}
+          panes={panes}
+          sheetOpen={sheetOpen}
+          onSheetToggle={() => setSheetOpen((o) => !o)}
         />
 
       </div>

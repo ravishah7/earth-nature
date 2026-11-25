@@ -1,47 +1,41 @@
-import TimelineControls from "../temperature/TimelineControls";
 import TemperatureChart from "../temperature/TemperatureChart";
 import TemperatureComparison from "../temperature/TemperatureComparison";
 
-// Bottom panel: timeline controls on the left, synchronised chart on the right.
-function TemperatureDashboard({ temperature, timeline, regionTimeline }) {
-  if (temperature.status === "loading") {
-    return <section className="dash-bottom"><p className="dash-message">Loading NASA temperature grid…</p></section>;
-  }
-  if (temperature.status === "unavailable") {
+// Chart + region comparison, with loading / error states. Rendered in the
+// dock under the globe (wide layout) or in the "Chart" tab (stacked layout).
+function TemperatureDashboard({ temperature, timeline, regionTimeline, chartView, onChartViewChange }) {
+  if (temperature.status !== "ready") {
     return (
-      <section className="dash-bottom">
-        <p className="dash-message">
-          Temperature dataset not built yet. In the <code>Server</code> folder run{" "}
-          <code>npm run data:temperature</code>, then restart the server.
-        </p>
-      </section>
+      <p className="dash-message">
+        {temperature.status === "loading" ? "Loading NASA temperature grid…" : "Temperature data is not available yet."}
+      </p>
     );
   }
-  if (temperature.status === "error") {
-    return <section className="dash-bottom"><p className="dash-message region-error" role="alert">{temperature.error}</p></section>;
+  if (regionTimeline.status === "error") {
+    return <p className="dash-message text-danger" role="alert">{regionTimeline.error}</p>;
+  }
+  if (regionTimeline.status !== "ready" || !regionTimeline.data) {
+    return <p className="dash-message">Loading regional timeline…</p>;
   }
 
-  const baselineLabel = `${temperature.data.meta.baseline}`;
+  const baselineLabel = temperature.data.meta.baseline.replace(" mean of each grid cell", "");
   return (
-    <section className="dash-bottom">
-      <div className="dash-left">
-        <TimelineControls timeline={timeline} />
+    <div className="chart-panel">
+      <div className="chart-panel-main">
+        <TemperatureChart
+          timelineData={regionTimeline.data}
+          selectedYear={timeline.year}
+          baselineLabel={baselineLabel}
+          mode={chartView.mode}
+          compare={chartView.compare}
+          onModeChange={(mode) => onChartViewChange({ ...chartView, mode })}
+          onCompareChange={(compare) => onChartViewChange({ ...chartView, compare })}
+        />
+      </div>
+      <div className="chart-panel-side">
         <TemperatureComparison timelineData={regionTimeline.data} />
       </div>
-      <div className="dash-right">
-        {regionTimeline.status === "ready" && regionTimeline.data ? (
-          <TemperatureChart
-            timelineData={regionTimeline.data}
-            selectedYear={timeline.year}
-            baselineLabel={baselineLabel.replace(" mean of each grid cell", "")}
-          />
-        ) : (
-          <p className="dash-message">
-            {regionTimeline.status === "error" ? regionTimeline.error : "Loading regional timeline…"}
-          </p>
-        )}
-      </div>
-    </section>
+    </div>
   );
 }
 

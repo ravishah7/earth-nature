@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import {
   CartesianGrid, ComposedChart, Line, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
@@ -33,9 +33,9 @@ function ColorDot({ cx, cy, value, payload }) {
   return <circle cx={cx} cy={cy} r={3.5} fill={color} stroke="#0a1623" strokeWidth={1} />;
 }
 
-function TemperatureChart({ timelineData, selectedYear, baselineLabel }) {
-  const [mode, setMode] = useState("anomaly"); // anomaly | mean
-  const [compare, setCompare] = useState(true);
+// `mode` ("anomaly" | "mean") and `compare` are controlled by the parent so
+// the same choice is visible to the AI Copilot.
+function TemperatureChart({ timelineData, selectedYear, baselineLabel, mode, compare, onModeChange, onCompareChange }) {
 
   const { rows, missing, yDomain } = useMemo(() => {
     const { series, parent, global, region, summary } = timelineData;
@@ -73,9 +73,9 @@ function TemperatureChart({ timelineData, selectedYear, baselineLabel }) {
           <h3>{mode === "anomaly" ? "Annual temperature anomaly" : "Annual mean air temperature (2 m)"}</h3>
         </div>
         <div className="chart-toggles">
-          <button type="button" className={mode === "anomaly" ? "on" : ""} onClick={() => setMode("anomaly")}>Anomaly</button>
-          <button type="button" className={mode === "mean" ? "on" : ""} onClick={() => setMode("mean")}>Annual mean</button>
-          <label><input type="checkbox" checked={compare} onChange={(e) => setCompare(e.target.checked)} /> Compare</label>
+          <button type="button" className={mode === "anomaly" ? "on" : ""} onClick={() => onModeChange("anomaly")}>Anomaly</button>
+          <button type="button" className={mode === "mean" ? "on" : ""} onClick={() => onModeChange("mean")}>Annual mean</button>
+          <label><input type="checkbox" checked={compare} onChange={(e) => onCompareChange(e.target.checked)} /> Compare</label>
         </div>
       </div>
 
@@ -83,8 +83,8 @@ function TemperatureChart({ timelineData, selectedYear, baselineLabel }) {
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={rows} margin={{ top: 8, right: 16, bottom: 0, left: -8 }}>
             <CartesianGrid stroke="rgba(255,255,255,0.07)" vertical={false} />
-            <XAxis dataKey="year" type="number" domain={["dataMin", "dataMax"]} tickCount={7} stroke="#7f95a8" fontSize={10} allowDecimals={false} />
-            <YAxis domain={yDomain} stroke="#7f95a8" fontSize={10} width={44} tickFormatter={(v) => v.toFixed(1)}
+            <XAxis dataKey="year" type="number" domain={["dataMin", "dataMax"]} tickCount={7} stroke="#7f95a8" fontSize={11} allowDecimals={false} />
+            <YAxis domain={yDomain} stroke="#7f95a8" fontSize={11} width={44} tickFormatter={(v) => v.toFixed(1)}
               label={{ value: "°C", position: "insideTopLeft", fill: "#7f95a8", fontSize: 10, dy: -4 }} />
             <Tooltip content={<ChartTooltip mode={mode} />} />
             {mode === "anomaly" ? (

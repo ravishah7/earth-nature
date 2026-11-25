@@ -1,12 +1,24 @@
 import { askEarthCopilot } from "../services/ai/earthCopilot.service.js";
+import { buildStudyEvidence } from "../services/ai/studyContext.service.js";
 import { sendOk, HttpError } from "../utils/response.js";
-import { parseRegionId } from "../utils/validators.js";
+
+// Body: { context: { regionId|null, selectedYear, chartMode, compare }, message, history }
+// (a bare top-level regionId is still accepted for older clients).
+// Only selectors are accepted — numbers are always resolved on the server.
+function readContext(body, query) {
+  const source = body?.context ?? (query ? query : null) ?? {};
+  return {
+    regionId: source.regionId ?? body?.regionId ?? null,
+    selectedYear: source.selectedYear,
+    chartMode: source.chartMode,
+    compare: source.compare === true || source.compare === "true",
+  };
+}
 
 export async function chat(req, res, next) {
   try {
-    const { regionId, message, history = [] } = req.body ?? {};
-
-    const validRegionId = parseRegionId(regionId);
+    const { message, history = [] } = req.body ?? {};
+    const context = readContext(req.body);
 
     if (typeof message !== "string" || !message.trim()) {
       throw new HttpError(400, "INVALID_MESSAGE", "Please enter a question.");
@@ -25,7 +37,7 @@ export async function chat(req, res, next) {
         !item ||
         !["user", "assistant"].includes(item.role) ||
         typeof item.content !== "string" ||
-        item.content.length > 2000
+        item.content.length > 4000
       ) {
         throw new HttpError(400, "INVALID_HISTORY", "A conversation message is invalid.");
       }
@@ -37,19 +49,29 @@ export async function chat(req, res, next) {
     });
 
     const result = await askEarthCopilot({
-      regionId: validRegionId,
+      context,
       message: message.trim(),
       history: safeHistory,
     });
 
     sendOk(res, result);
   } catch (error) {
-    if (error.status && error.code) {
-      return next(
-        new HttpError(error.status, error.code, error.message)
-      );
+    if (error.status && error.code && !(error instanceof HttpError)) {
+      return next(new HttpError(error.status, error.code, error.message));
     }
 
+    next(error);
+  }
+}
+
+// GET /api/ai/context?regionId=&selectedYear=&chartMode=&compare=&full=true
+// Shows what the Copilot would be given for the current view. Works without
+// an API key, so the pipeline can be inspected and tested on its own.
+export async function context(req, res, next) {
+  try {
+    const { digest, evidence } = await buildStudyEvidence(readContext(null, req.query));
+    sendOk(res, req.query.full === "true" ? { digest, evidence } : { digest });
+  } catch (error) {
     next(error);
   }
 }

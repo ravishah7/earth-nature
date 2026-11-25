@@ -148,3 +148,41 @@ export function regionSeries(mask, store, { startYear, endYear, minCoverage }) {
   }
   return out;
 }
+
+// Spatial spread of anomalies inside a mask for one year: the warmest and
+// coolest grid cell (with its centre coordinates) and the share of the
+// region's area (cos-lat × overlap weighted) that is above its baseline.
+// Used to describe what the heatmap shows, with exact numbers.
+export function cellAnomalyStats(mask, store, year) {
+  const frame = store.frames.get(year);
+  if (!frame) return null;
+  const { grid } = store;
+  let warm = null, cool = null, wAll = 0, wPos = 0;
+
+  for (let i = 0; i < mask.indices.length; i++) {
+    const idx = mask.indices[i];
+    const t = frame[idx];
+    const b = store.baseline[idx];
+    if (t === FILL || b === FILL) continue;
+    const anomaly = (t - b) * SCALE;
+    const w = mask.weights[i];
+    wAll += w;
+    if (anomaly > 0) wPos += w;
+    if (!warm || anomaly > warm.anomaly) warm = { idx, anomaly };
+    if (!cool || anomaly < cool.anomaly) cool = { idx, anomaly };
+  }
+  if (!warm) return null;
+
+  const describe = ({ idx, anomaly }) => ({
+    anomaly: r3(anomaly),
+    lat: r3(grid.north - (Math.floor(idx / grid.cols) + 0.5) * grid.cellDeg),
+    lon: r3(grid.west + ((idx % grid.cols) + 0.5) * grid.cellDeg),
+  });
+  return {
+    year,
+    cellDeg: grid.cellDeg,
+    warmestCell: describe(warm),
+    coolestCell: describe(cool),
+    shareOfAreaAboveBaseline: wAll > 0 ? r3(wPos / wAll) : null,
+  };
+}

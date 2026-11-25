@@ -103,7 +103,12 @@ export function summarize(series, meta, { recentYears = 10, minTrendPoints = 10 
 const MASK_CACHE_SIZE = 64;
 const maskCache = new Map();
 
-async function getMask(regionId, grid) {
+export const GLOBAL_ID = "GLOBAL";
+export const isGlobalId = (id) => id === null || id === undefined || id === GLOBAL_ID;
+
+// Mask for a region id, or for the whole globe (null / "GLOBAL").
+export async function getMask(regionId, grid) {
+  if (isGlobalId(regionId)) return globalMask(grid);
   const key = `${regionId}|${grid.cellDeg}`;
   if (maskCache.has(key)) {
     const m = maskCache.get(key);
@@ -166,12 +171,15 @@ export function getGlobalData({ startYear, endYear } = {}) {
 
 export async function getRegionTimeline(regionId, { startYear, endYear } = {}) {
   const store = getTemperatureStore();
-  const record = getRegionRecord(regionId);
+  const isGlobal = isGlobalId(regionId);
+  const record = isGlobal
+    ? { id: GLOBAL_ID, name: "Global", level: "global", parentId: null }
+    : getRegionRecord(regionId);
   if (!record) throw new HttpError(404, "REGION_NOT_FOUND", `Unknown region "${regionId}".`);
   const range = resolveRange(store, startYear, endYear);
   const opts = { ...range, minCoverage: cfg.minRegionCoverage };
 
-  const mask = await getMask(regionId, store.grid);
+  const mask = await getMask(isGlobal ? null : regionId, store.grid);
   const series = regionSeries(mask, store, opts);
 
   let parent = null;
