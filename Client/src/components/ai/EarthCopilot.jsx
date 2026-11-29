@@ -43,10 +43,14 @@ function EarthCopilot({ context, ready }) {
       `What does the data show for ${name} in ${context.selectedYear}?`,
       `Is ${context.selectedYear} unusual compared with other years for ${name}?`,
       `Explain the long-term trend for ${name}.`,
-      global ? "Which year was warmest globally, and by how much?" : `How does ${name} compare with the global average?`,
+      global
+        ? "Which year was warmest globally, and by how much?"
+        : context.parentName
+          ? `How does ${name} compare with ${context.parentName} and the world?`
+          : `How does ${name} compare with the global average?`,
       "What are the limitations of this data?",
     ];
-  }, [context.regionId, context.selectedYear, name]);
+  }, [context.regionId, context.selectedYear, context.parentName, name]);
 
   async function handleSubmit(event) {
     event.preventDefault();

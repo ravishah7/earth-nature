@@ -1,20 +1,29 @@
 import { apiGet } from "./apiClient";
 
 // Boundaries are large; keep each one after the first load so re-selecting a
-// region (or switching back to it) is instant.
+// region (or going back to it) is instant. In-flight requests are shared.
 const loaded = new Map();
 const inflight = new Map();
 
-export async function fetchBoundary(regionId) {
-  if (loaded.has(regionId)) return loaded.get(regionId);
-  if (!inflight.has(regionId)) {
-    const p = apiGet(`/api/regions/${encodeURIComponent(regionId)}/boundary`)
+function cachedGet(key, path) {
+  if (loaded.has(key)) return Promise.resolve(loaded.get(key));
+  if (!inflight.has(key)) {
+    const p = apiGet(path)
       .then((r) => {
-        loaded.set(regionId, r.data);
+        loaded.set(key, r.data);
         return r.data;
       })
-      .finally(() => inflight.delete(regionId));
-    inflight.set(regionId, p);
+      .finally(() => inflight.delete(key));
+    inflight.set(key, p);
   }
-  return inflight.get(regionId);
+  return inflight.get(key);
 }
+
+// GeoJSON Feature for a country or a first-level division.
+export const fetchBoundary = (regionId) =>
+  cachedGet(`b:${regionId}`, `/api/regions/${encodeURIComponent(regionId)}/boundary`);
+
+// FeatureCollection of every first-level division of a country (empty when
+// the dataset has none for that country).
+export const fetchDivisionsOverview = (countryId) =>
+  cachedGet(`o:${countryId}`, `/api/regions/${encodeURIComponent(countryId)}/administrative-divisions/boundaries`);

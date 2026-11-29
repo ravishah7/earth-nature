@@ -46,3 +46,21 @@
   color: var(--warn); font-size: var(--fs-sm); line-height: 1.6;
 }
 .globe-issues p + p { margin-top: 6px; }
+
+/* State / province selector spans both columns */
+.geo-field--full { grid-column: 1 / -1; }
+.geo-field--full label { display: flex; flex-direction: column; gap: 6px; }
+.geo-field--full label span { color: var(--faint); font-size: 10px; letter-spacing: 1.6px; }
+.geo-note { color: var(--warn); font-size: var(--fs-xs); line-height: 1.55; }
+.geo-field select:disabled { opacity: 0.55; cursor: not-allowed; }
+
+/* Breadcrumb: Global › Country › State */
+.panel-heading-text { min-width: 0; }
+.panel-heading-text h2 { overflow-wrap: anywhere; }
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 12px; color: var(--faint); font-size: var(--fs-sm); }
+.crumbs button { padding: 4px 8px; min-height: 30px; color: var(--accent); font-size: var(--fs-sm); background: transparent; border: 1px solid transparent; border-radius: 7px; cursor: pointer; }
+.crumbs button:hover:not(:disabled) { background: var(--accent-soft); border-color: rgba(101, 215, 255, 0.3); }
+.crumbs button:disabled, .crumbs .current { color: var(--text); cursor: default; }
+.crumbs .current { padding: 4px 8px; }
+.region-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.region-actions .region-reset { margin-top: 0; }

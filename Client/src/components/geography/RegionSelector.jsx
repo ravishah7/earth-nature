@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { fetchContinents } from "../../services/regionApi";
 import CountrySelector from "./CountrySelector";
+import AdministrativeDivisionSelector from "./AdministrativeDivisionSelector";
 
-// Global → Continent → Country. (State/province level is added in Milestone 2.)
-function RegionSelector({ selectedRegion, onSelect, onContinentFocus }) {
+// Global → Continent → Country → State / Province.
+function RegionSelector({ country, division, onSelect, onContinentFocus }) {
   const [continents, setContinents] = useState([]);
   const [continentId, setContinentId] = useState("");
 
@@ -13,8 +14,8 @@ function RegionSelector({ selectedRegion, onSelect, onContinentFocus }) {
 
   // Follow selections made via search or by clicking the globe.
   useEffect(() => {
-    if (selectedRegion?.continentId) setContinentId(selectedRegion.continentId);
-  }, [selectedRegion?.continentId]);
+    if (country?.continentId) setContinentId(country.continentId);
+  }, [country?.continentId]);
 
   const handleContinent = (e) => {
     const id = e.target.value;
@@ -34,11 +35,9 @@ function RegionSelector({ selectedRegion, onSelect, onContinentFocus }) {
         </select>
       </label>
 
-      <CountrySelector
-        continentId={continentId}
-        value={selectedRegion?.level === "country" ? selectedRegion.id : ""}
-        onSelect={onSelect}
-      />
+      <CountrySelector continentId={continentId} value={country?.id ?? ""} onSelect={onSelect} />
+
+      <AdministrativeDivisionSelector country={country} value={division?.id ?? ""} onSelect={onSelect} />
     </div>
   );
 }

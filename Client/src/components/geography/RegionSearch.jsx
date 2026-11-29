@@ -3,7 +3,7 @@ import { Search } from "lucide-react";
 import { searchRegions } from "../../services/regionApi";
 
 // Debounced search box with keyboard navigation (↑ ↓ Enter Esc).
-function RegionSearch({ onSelect, level = "country", placeholder = "Search countries…" }) {
+function RegionSearch({ onSelect, level = "all", placeholder = "Search countries, states, provinces…" }) {
   const listId = useId();
   const [query, setQuery] = useState("");
   const [results, setResults] = useState([]);

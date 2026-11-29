@@ -16,9 +16,9 @@ ask an **AI Copilot** questions about exactly the data you are looking at.
 > | Recharts graph, regional statistics, region / parent / global comparison | Implemented |
 > | Responsive layout: phone, iPad, laptop, desktop | Implemented — checked with automated render tests, **not yet tried on real devices** |
 > | AI Copilot reading the data currently in view | Implemented (needs a Gemini API key) |
-> | State / province selection in the UI | **Not built yet** (the server API for it exists) |
+> | State / province selection (list, search, click on the globe), outlines, per-state statistics and comparison | Implemented |
 >
-> Server logic has automated tests (32, synthetic data only). Browser behaviour
+> Server logic has automated tests (33, synthetic data only), and the selection logic has been exercised against a mocked server. Browser behaviour
 > (Cesium rendering, touch, the live Gemini call) is not covered by automated
 > tests — please report anything that misbehaves.
 
@@ -48,9 +48,11 @@ ask an **AI Copilot** questions about exactly the data you are looking at.
 
 - **3D Earth** (CesiumJS): rotate, zoom, pan; click anywhere to select the
   country under the cursor.
-- **Geography**: Continent → Country selectors and a debounced, keyboard-friendly
-  search. Selecting a country highlights its boundary and flies the camera to its
-  main landmass (France frames Europe, not French Guiana).
+- **Geography**: Global → Continent → Country → **State / Province**. Pick from the
+  drop-downs, search (countries *and* states/provinces), or click the globe.
+  Selecting a region highlights its boundary and flies the camera to it (the main
+  landmass: France frames Europe, not French Guiana). Works for any country in the
+  dataset — nothing is hard-coded per country.
 - **Temperature heatmap**: annual air-temperature **anomaly** on a 1° grid, drawn
   as one image layer per year (not thousands of Cesium entities).
 - **Timeline animation**: year slider, Play / Pause / Reset, speed control
@@ -59,6 +61,8 @@ ask an **AI Copilot** questions about exactly the data you are looking at.
   baseline line, a selected-year marker, a descriptive linear trend, and optional
   comparison with the parent region and the global mean. Gaps show where data is
   insufficient — nothing is estimated.
+- **State / province analysis**: its own statistics and graph, compared with its
+  parent country and the global mean.
 - **Regional statistics**: anomaly for the selected year, annual mean, baseline
   mean, historical and recent averages, trend per decade (± standard error).
 - **AI Copilot**: a chat panel that explains the region and year you are
@@ -178,8 +182,9 @@ panels, which is what caused the overlaps.)
 └───────────────┴────────────────────────────────────────────┘
 ```
 
-- **Explore** tab: search, continent / country selectors, selected-region card,
-  temperature statistics, clicked coordinates.
+- **Explore** tab: search, continent / country / state-province selectors, the
+  selected-region card with a clickable breadcrumb, temperature statistics, clicked
+  coordinates.
 - **Copilot** tab: the chat (a conversation survives switching tabs).
 - The chart dock opens by default on screens at least 780 px tall and collapses
   on shorter ones (use the **Chart** button in the timeline bar).
@@ -311,6 +316,49 @@ unaffected.
 
 ---
 
+## Countries, states and provinces
+
+**Hierarchy:** Global → Continent → Country → State / Province (first-level
+administrative division, e.g. Rajasthan, California, Ontario, Bavaria, Hokkaidō).
+
+**Ways to choose**
+
+- **Lists:** Continent, Country, then the **State / Province** list, which fills in
+  for the selected country. Its label shows the local term and count (for example
+  "STATE (36)"). Countries with mixed types (counties, districts…) are grouped by
+  type.
+- **Search:** one box searches countries and states/provinces, diacritics-insensitive
+  (typing "sao paulo" finds São Paulo), including alternative names and ISO codes.
+- **Globe click:** with no country selected a click picks the country. Once a
+  country with division data is selected, a click picks the **state/province under
+  the cursor**; a click in another country switches to that country; ocean and
+  gaps show a short notice and keep the selection.
+- **Breadcrumb / chip:** `Global › India › Rajasthan` in the panel is clickable; the
+  × on the globe chip steps back one level (state → country → global).
+
+**What is drawn:** faint outlines of every division of the selected country, the
+country outline, and — for a selected state/province — a white outline with a dark
+halo (readable on any heatmap colour) and a light fill. The camera frames the
+selection.
+
+**What changes for a state/province:** the statistics, the graph and the Copilot all
+switch to that division. The graph and the comparison table show it next to its
+**parent country** and the **global** mean.
+
+**Coverage.** Boundaries come from Natural Earth admin-1. In the development build
+**246 of 252 countries/territories have first-level boundaries**; for the other six
+the selector is disabled and says so — no boundaries are invented. Granularity
+follows Natural Earth (for example the United Kingdom has 232 units and Slovenia
+193), which may not match a country's official first-level divisions.
+
+**Small regions.** The temperature grid is 1° (~110 km), so small divisions are
+dominated by the surrounding cells. The app flags them: in the development build
+Delhi, Berlin, Tokyo and Osaka each cover well under one grid cell and are marked
+low-resolution, and Hesse (about 2.6 cells) is flagged too. Treat those values as the
+regional climate around the place, not the place itself.
+
+---
+
 ## Project structure
 
 ```
@@ -321,9 +369,9 @@ earth-nature/
 │   └── src/
 │       ├── App.jsx                    # layout grid; owns selection, timeline, chart view
 │       ├── components/
-│       │   ├── globe/                 # EarthGlobe, BoundaryLayer, TemperatureLayer
+│       │   ├── globe/                 # EarthGlobe, BoundaryLayer (overview/country/division), TemperatureLayer
 │       │   ├── layout/                # Navbar, WorkspacePanel (tabs/sheet), RegionChip, LocationPanel
-│       │   ├── geography/             # RegionSearch, RegionSelector, CountrySelector
+│       │   ├── geography/             # RegionSearch, RegionSelector, CountrySelector, AdministrativeDivisionSelector
 │       │   ├── temperature/           # TimelineBar, Legend, Chart, Statistics, Comparison
 │       │   ├── dashboard/             # RegionPanel, TemperatureDashboard (chart + comparison)
 │       │   └── ai/                    # EarthCopilot (chat), CopilotContext (data in view)
@@ -390,7 +438,8 @@ On failure `data` is `null` and `error` is `{ "code": "…", "message": "…" }`
 | `GET /api/regions/locate?lat=&lon=&level=&parentRegionId=` | Region containing a point; `data: null` over ocean |
 | `GET /api/regions/:regionId` | One region's metadata |
 | `GET /api/regions/:regionId/boundary` | GeoJSON Feature |
-| `GET /api/regions/:countryId/administrative-divisions` | First-level divisions, or `available: false` with a limitation message |
+| `GET /api/regions/:countryId/administrative-divisions` | First-level divisions (names, types, ids), or `available: false` with a limitation message |
+| `GET /api/regions/:countryId/administrative-divisions/boundaries` | GeoJSON FeatureCollection of all divisions of a country (coordinates rounded to ~100 m; empty with a `meta.missing` reason when the dataset has none) |
 
 Region ids: ISO 3166-1 alpha-3 for countries where it exists (else Natural Earth's
 code, e.g. `KOS`); ISO 3166-2 for divisions where unique (e.g. `IN-RJ`), else
@@ -458,7 +507,7 @@ the series changed, not why, and no significance test is implemented.
 - **"Global" is not NASA's official global temperature** (GISS); it is an
   area-weighted mean of this grid.
 - **Boundaries are approximate** (Natural Earth 1:10m); disputed borders follow
-  its choices. Division coverage depends on Natural Earth.
+  its choices. Division coverage and granularity depend on Natural Earth.
 - **Continents** have no polygon, only a camera box (Europe's is wide because
   Russia is classed as Europe). **Antarctica** is outlined but not filled.
 - **Click picking** uses the ellipsoid; a click on a steep mountain at a low camera
@@ -476,8 +525,8 @@ the series changed, not why, and no significance test is implemented.
 cd Server && npm test
 ```
 
-32 tests cover boundary building (including Natural Earth's `-99` codes), search,
-point-in-polygon, the NASA parser and retry logic, grid building, area-weighted
+33 tests cover boundary building (including Natural Earth's `-99` codes), search,
+the divisions overview, point-in-polygon, the NASA parser and retry logic, grid building, area-weighted
 aggregation, trend recovery, missing-data handling, and the Copilot's study
 context (selector validation, selected-year evidence matching the chart's series
 exactly, precomputed rank / differences, spatial snapshot, refusal on partial
@@ -493,7 +542,10 @@ call, and everything in the browser.
 2. `curl "localhost:4000/api/ai/context?regionId=IND&selectedYear=2016"` returns a
    digest (works without a Gemini key).
 3. Search "Brazil"; click France and Australia; click the ocean (a notice, not an
-   error).
+   error). Then select India, choose **Rajasthan** from the list (outline + zoom, chart
+   and statistics switch, the chart shows India and Global for comparison), click
+   Karnataka on the globe, use the breadcrumb or × to step back, and try a country with
+   no division data (the list is disabled and explains why).
 4. Press Play: the heatmap cross-fades and the chart marker follows. Open the
    Copilot tab mid-animation: the chips show the current year.
 5. Resize the window across 1024 px, or rotate an iPad: the globe must stay put
@@ -518,9 +570,7 @@ call, and everything in the browser.
 
 ## Roadmap
 
-- **Administrative divisions in the UI:** state/province selector, faint division
-  outlines inside a country, click-through, comparison with parent country and
-  global (the server already supports it).
+- Optional finer-grid statistics for small states and cities.
 - Test on real phones and tablets; collect layout feedback.
 - Copilot: optional streaming of answers; suggested questions driven by notable
   years in the data.

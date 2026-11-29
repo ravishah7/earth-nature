@@ -9,90 +9,131 @@ import {
 
 import { flyHome, flyToBbox } from "../../utils/geoUtils";
 
-const OUTLINE = Color.fromCssColorString("#65d7ff");
-const FILL = OUTLINE.withAlpha(0.14);
+const CYAN = Color.fromCssColorString("#65d7ff");
+const WHITE = Color.WHITE;
+const HALO = Color.BLACK.withAlpha(0.55);
 
 const toPositions = (ring) => Cartesian3.fromDegreesArray(ring.flat());
 const touchesPole = (ring) => ring.some(([, lat]) => Math.abs(lat) >= 89.9);
+const polygonsOf = (g) => (g.type === "Polygon" ? [g.coordinates] : g.coordinates);
 
-// Draws one GeoJSON Polygon/MultiPolygon: a terrain-draped translucent fill
-// plus a ground-clamped outline per ring.
-function drawGeometry(entities, geometry) {
-  const polygons =
-    geometry.type === "Polygon" ? [geometry.coordinates] : geometry.coordinates;
-
-  for (const [outer, ...holes] of polygons) {
-    // Rings that run along a pole (Antarctica) cannot be filled correctly
-    // on a globe; draw the outline only.
-    if (!touchesPole(outer)) {
+// Draws a Polygon/MultiPolygon. `fill` is an optional Color for a terrain-
+// draped fill; `lines` is a list of { color, width } drawn (in order) as
+// ground-clamped outlines of every ring. Two lines (a dark halo under a bright
+// one) keep the selected outline readable on top of any heatmap colour.
+function drawGeometry(entities, geometry, { fill, lines }) {
+  for (const [outer, ...holes] of polygonsOf(geometry)) {
+    // Rings that run along a pole (Antarctica) cannot be filled on a globe.
+    if (fill && !touchesPole(outer)) {
       entities.add({
         polygon: {
           hierarchy: new PolygonHierarchy(
             toPositions(outer),
             holes.map((h) => new PolygonHierarchy(toPositions(h)))
           ),
-          material: FILL,
+          material: fill,
           classificationType: ClassificationType.TERRAIN,
         },
       });
     }
     for (const ring of [outer, ...holes]) {
-      entities.add({
-        polyline: {
-          positions: toPositions(ring),
-          width: 2,
-          material: OUTLINE,
-          clampToGround: true,
-        },
-      });
+      const positions = toPositions(ring);
+      for (const { color, width } of lines) {
+        entities.add({ polyline: { positions, width, material: color, clampToGround: true } });
+      }
     }
   }
 }
 
-// Renders the selected region's boundary and moves the camera to it.
-// `boundary` is a GeoJSON Feature from /api/regions/:id/boundary.
-function BoundaryLayer({ viewer, boundary }) {
-  const dataSourceRef = useRef(null);
-  const hadBoundary = useRef(false);
+// Replace everything in a data source, batching so Cesium updates once.
+function redraw(dataSource, draw) {
+  const { entities } = dataSource;
+  entities.suspendEvents();
+  try {
+    entities.removeAll();
+    draw(entities);
+  } catch (err) {
+    console.error("[BoundaryLayer] could not draw boundary", err);
+  } finally {
+    entities.resumeEvents();
+  }
+}
 
-  // One data source per viewer.
+// Three layers, bottom to top:
+//   overview — faint outlines of every state/province of the selected country
+//   country  — the selected country's outline (+ light fill)
+//   division — the selected state/province (halo + white outline + fill)
+// The camera flies to the most specific selection.
+function BoundaryLayer({ viewer, countryBoundary, divisionBoundary, overview }) {
+  const sources = useRef(null); // { overview, country, division }
+  const hadSelection = useRef(false);
+
+  // Data sources: created once per viewer.
   useEffect(() => {
     if (!viewer) return;
-    const ds = new CustomDataSource("selected-boundary");
-    viewer.dataSources.add(ds);
-    dataSourceRef.current = ds;
+    const made = {
+      overview: new CustomDataSource("division-overview"),
+      country: new CustomDataSource("selected-country"),
+      division: new CustomDataSource("selected-division"),
+    };
+    Object.values(made).forEach((ds) => viewer.dataSources.add(ds));
+    sources.current = made;
     return () => {
-      dataSourceRef.current = null;
-      if (!viewer.isDestroyed()) viewer.dataSources.remove(ds, true);
+      sources.current = null;
+      if (viewer.isDestroyed()) return;
+      Object.values(made).forEach((ds) => viewer.dataSources.remove(ds, true));
     };
   }, [viewer]);
 
-  // Fly + redraw whenever the selection changes.
+  const hasDivision = Boolean(divisionBoundary);
+
+  // Camera first, so a drawing problem can never stop the zoom.
+  const target = divisionBoundary ?? countryBoundary;
   useEffect(() => {
-    const ds = dataSourceRef.current;
-    if (!viewer || !ds) return;
-
-    // Move the camera FIRST so a problem while drawing the outline can
-    // never stop the zoom from happening.
-    if (boundary) {
-      hadBoundary.current = true;
-      flyToBbox(viewer, boundary.properties.focusBbox ?? boundary.properties.bbox);
-    } else if (hadBoundary.current) {
-      hadBoundary.current = false;
-      flyHome(viewer); // "Back to global view"
+    if (!viewer) return;
+    if (target) {
+      hadSelection.current = true;
+      flyToBbox(viewer, target.properties.focusBbox ?? target.properties.bbox);
+    } else if (hadSelection.current) {
+      hadSelection.current = false;
+      flyHome(viewer); // back to the global view
     }
+  }, [viewer, target]);
 
-    // Batch the many entities so Cesium updates once.
-    ds.entities.suspendEvents();
-    try {
-      ds.entities.removeAll();
-      if (boundary) drawGeometry(ds.entities, boundary.geometry);
-    } catch (err) {
-      console.error("[BoundaryLayer] could not draw boundary", err);
-    } finally {
-      ds.entities.resumeEvents();
-    }
-  }, [viewer, boundary]);
+  useEffect(() => {
+    const ds = sources.current?.overview;
+    if (!ds) return;
+    redraw(ds, (entities) => {
+      for (const f of overview?.features ?? []) {
+        drawGeometry(entities, f.geometry, { lines: [{ color: CYAN.withAlpha(0.5), width: 1.2 }] });
+      }
+    });
+  }, [viewer, overview]);
+
+  useEffect(() => {
+    const ds = sources.current?.country;
+    if (!ds) return;
+    redraw(ds, (entities) => {
+      if (!countryBoundary) return;
+      drawGeometry(entities, countryBoundary.geometry, {
+        // Lighter fill once a division is chosen so it stands out.
+        fill: CYAN.withAlpha(hasDivision ? 0.05 : 0.14),
+        lines: [{ color: CYAN, width: 2.5 }],
+      });
+    });
+  }, [viewer, countryBoundary, hasDivision]);
+
+  useEffect(() => {
+    const ds = sources.current?.division;
+    if (!ds) return;
+    redraw(ds, (entities) => {
+      if (!divisionBoundary) return;
+      drawGeometry(entities, divisionBoundary.geometry, {
+        fill: WHITE.withAlpha(0.14),
+        lines: [{ color: HALO, width: 6 }, { color: WHITE, width: 2.5 }],
+      });
+    });
+  }, [viewer, divisionBoundary]);
 
   return null;
 }

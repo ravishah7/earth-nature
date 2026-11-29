@@ -41,7 +41,7 @@ function App() {
   const [location, setLocation] = useState(null);
   const [viewer, setViewer] = useState(null);
   const selection = useRegionSelection();
-  const { selectByCoordinates, selectRegion, clear } = selection;
+  const { selectByCoordinates, selectRegion, clear, clearDivision, back, country, division } = selection;
 
   // One dataset, one timeline, one selected region: the globe, chart,
   // statistics AND the AI Copilot all read from these, so they cannot disagree.
@@ -84,12 +84,13 @@ function App() {
   // The pipeline to the Copilot: selectors only (the server resolves numbers).
   const studyContext = useMemo(() => ({
     regionId: selection.region?.id ?? null,
-    regionName: selection.region?.name ?? "Global",
+    regionName: division && country ? `${division.name}, ${country.name}` : selection.region?.name ?? "Global",
+    parentName: division ? country?.name : null,
     selectedYear: timeline.year,
     chartMode: chartView.mode,
     compare: chartView.compare,
     playing: timeline.playing,
-  }), [selection.region, timeline.year, timeline.playing, chartView]);
+  }), [selection.region, country, division, timeline.year, timeline.playing, chartView]);
 
   const baselineLabel = temperature.data?.meta.baseline.replace(" mean of each grid cell", "");
 
@@ -108,16 +109,19 @@ function App() {
       <>
         <RegionSearch onSelect={selectRegion} />
         <RegionSelector
-          selectedRegion={selection.region}
+          country={country}
+          division={division}
           onSelect={selectRegion}
           onContinentFocus={handleContinentFocus}
         />
         <RegionPanel
-          region={selection.region}
+          country={country}
+          division={division}
           loading={selection.loading}
           error={selection.error}
           notice={selection.notice}
-          onReset={clear}
+          onGlobal={clear}
+          onCountry={clearDivision}
         />
         <TemperatureStatistics
           timelineData={regionTimeline.data}
@@ -142,11 +146,16 @@ function App() {
         <section className="center">
           <div className="globe-stage">
             <EarthGlobe onLocationSelect={handleLocationSelect} onViewerReady={setViewer} />
-            <BoundaryLayer viewer={viewer} boundary={selection.boundary} />
+            <BoundaryLayer
+              viewer={viewer}
+              countryBoundary={selection.countryBoundary}
+              divisionBoundary={selection.divisionBoundary}
+              overview={selection.overview}
+            />
             <TemperatureLayer viewer={viewer} data={temperature.data} timeline={timeline} />
 
             <div className="stage-top-left">
-              <RegionChip region={selection.region} loading={selection.loading} onReset={clear} />
+              <RegionChip country={country} division={division} loading={selection.loading} onBack={back} />
             </div>
             {temperature.status === "ready" && (
               <div className="stage-top-right">

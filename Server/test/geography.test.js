@@ -12,7 +12,7 @@ import { buildFromRaw } from "../src/services/geography/geoBuild.js";
 import { writeProcessed } from "../scripts/build-geodata.js";
 import { initGeoStore } from "../src/services/geography/geoStore.js";
 import * as regions from "../src/services/geography/region.service.js";
-import { getBoundaryFeature } from "../src/services/geography/boundary.service.js";
+import { getBoundaryFeature, getDivisionsOverview } from "../src/services/geography/boundary.service.js";
 import * as controller from "../src/controllers/region.controller.js";
 import { HttpError } from "../src/utils/response.js";
 import {
@@ -133,4 +133,14 @@ test("controller validation and envelope", async () => {
   assert.deepEqual(Object.keys(res.body.meta).sort(), ["baseline", "missing", "resolution", "source", "units"]);
   await assert.rejects(controller.locate({ query: { lat: "abc", lon: "5" } }, mkRes()), (e) => e.status === 400);
   await assert.rejects(controller.locate({ query: { lat: "95", lon: "5" } }, mkRes()), (e) => e.status === 400);
+});
+
+test("divisions overview: all divisions of a country with geometry, none for countries without data", async () => {
+  const fc = await getDivisionsOverview("AAA");
+  assert.equal(fc.type, "FeatureCollection");
+  assert.deepEqual(fc.features.map((f) => f.id).sort(), ["AA-N", "AA-S"]);
+  assert.equal(fc.features[0].properties.parentId, "AAA");
+  assert.ok(fc.features.every((f) => f.geometry.type === "Polygon"));
+  assert.equal((await getDivisionsOverview("GGG")).features.length, 0); // no admin-1 data
+  await assert.rejects(getDivisionsOverview("NOPE"), (e) => e.status === 404);
 });

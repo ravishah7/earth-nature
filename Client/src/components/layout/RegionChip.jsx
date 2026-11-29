@@ -1,16 +1,15 @@
 import { X } from "lucide-react";
 
-// Small label in the corner of the globe so the selected region is always
-// visible (and clearable) even when the panel is collapsed on a phone.
-function RegionChip({ region, loading, onReset }) {
+// Corner label on the globe: always shows what is selected and steps back one
+// level (state → country → global) so it works even when the panel is collapsed.
+function RegionChip({ country, division, loading, onBack }) {
+  const label = loading ? "Loading…" : division ? `${division.name} · ${country.name}` : country ? country.name : "Global view";
   return (
     <div className="region-chip" aria-live="polite">
       <span className="region-chip-dot" />
-      <span className="region-chip-name">
-        {loading ? "Loading…" : region ? region.name : "Global view"}
-      </span>
-      {region && (
-        <button type="button" onClick={onReset} aria-label="Back to global view" title="Back to global view">
+      <span className="region-chip-name">{label}</span>
+      {country && (
+        <button type="button" onClick={onBack} aria-label={division ? `Back to ${country.name}` : "Back to global view"} title="Back one level">
           <X size={15} />
         </button>
       )}

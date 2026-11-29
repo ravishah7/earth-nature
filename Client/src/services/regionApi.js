@@ -31,8 +31,20 @@ export function fetchCountries(continentId = "") {
   return countriesPromises.get(continentId);
 }
 
-export const fetchDivisions = (countryId, signal) =>
-  apiGet(`/api/regions/${encodeURIComponent(countryId)}/administrative-divisions`, { signal }).then((r) => r.data);
+// Division lists (names, types, ids) per country, cached for the page's life.
+const divisionsPromises = new Map();
+export function fetchDivisions(countryId) {
+  if (!divisionsPromises.has(countryId)) {
+    divisionsPromises.set(
+      countryId,
+      cached(
+        apiGet(`/api/regions/${encodeURIComponent(countryId)}/administrative-divisions`).then((r) => r.data),
+        () => divisionsPromises.delete(countryId)
+      )
+    );
+  }
+  return divisionsPromises.get(countryId);
+}
 
 export const searchRegions = (q, { level = "country", limit = 8, parentRegionId, signal } = {}) =>
   apiGet("/api/regions/search", { params: { q, level, limit, parentRegionId }, signal });
