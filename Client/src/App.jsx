@@ -189,6 +189,10 @@ function App() {
         />
 
       </div>
+      <footer className="app-footer">
+        <span>EarthExplorer</span>
+        <span>Exploring Earth, one place at a time.</span>
+      </footer>
     </main>
   );
 }

@@ -50,12 +50,27 @@
   height: 100vh;
   height: 100dvh;
   display: grid;
-  grid-template-rows: var(--nav-h) minmax(0, 1fr);
+  grid-template-rows: var(--nav-h) minmax(0, 1fr) auto;
   overflow: hidden;
   color: var(--text);
   background: var(--bg);
   font-size: var(--fs-md);
 }
+
+.app-footer {
+  min-height: 32px;
+  padding: 6px calc(clamp(12px, 2vw, 28px) + var(--safe-right)) 6px calc(clamp(12px, 2vw, 28px) + var(--safe-left));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--faint);
+  font-size: var(--fs-xs);
+  background: rgba(3, 7, 13, 0.96);
+  border-top: 1px solid var(--line-soft);
+}
+
+.app-footer span:first-child { color: var(--muted); letter-spacing: 0.6px; }
 
 .workspace {
   min-height: 0;
@@ -302,6 +317,7 @@
   .nav-right { gap: 8px; letter-spacing: 1px; }
   .pane { padding: 10px; }
   .location-panel { padding: 14px; }
+  .app-footer { min-height: 30px; font-size: 10px; }
 }
 
 /* short screens (phones in landscape, small laptops) */
